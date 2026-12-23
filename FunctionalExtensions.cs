@@ -33,6 +33,44 @@ public static class FunctionalExtensions
     }
 
     /// <summary>
+    /// Provides pattern matching functionality similar to C#'s switch expressions.
+    /// VB.NET lacks native pattern matching support.
+    /// </summary>
+    /// <typeparam name="TInput">The input type.</typeparam>
+    /// <typeparam name="TOutput">The output type.</typeparam>
+    /// <param name="input">The value to match.</param>
+    /// <param name="patterns">Array of pattern functions and their corresponding mappers.</param>
+    /// <returns>The matched output value.</returns>
+    public static TOutput PatternMatch<TInput, TOutput>(this TInput input, params (Func<TInput, bool> pattern, Func<TInput, TOutput> resultMapper)[] patterns)
+    {
+        foreach (var (pattern, resultMapper) in patterns)
+        {
+            if (pattern(input)) return resultMapper(input);
+        }
+        throw new InvalidOperationException("No pattern matched the input value.");
+    }
+
+    extension(Microsoft.VisualBasic.Interaction)
+    {
+        /// <summary>
+        /// Recreates the original <see cref="Microsoft.VisualBasic.Interaction.Switch"/> method
+        /// in a generic fashion. This method evaluates a list of predicates and returns a
+        /// <typeparamref name="T"/> value corresponding to the first predicate that is True.
+        /// </summary>
+        /// <typeparam name="T">The type of the values to match.</typeparam>
+        /// <param name="VarExpr">Array of predicates and their corresponding outputs.</param>
+        /// <returns>The matched output value.</returns>
+        public static T Switch<T>(params (bool Predicate, T Result)[] VarExpr)
+        {
+            foreach (var (Predicate, Result) in VarExpr)
+            {
+                if (Predicate) return Result;
+            }
+            throw new InvalidOperationException("No predicate matched the input value.");
+        }
+    }
+
+    /// <summary>
     /// Functional composition for method chaining. VB.NET lacks native composition operators.
     /// </summary>
     /// <typeparam name="T">The input and output type.</typeparam>

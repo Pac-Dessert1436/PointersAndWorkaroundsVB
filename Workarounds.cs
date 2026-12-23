@@ -246,12 +246,31 @@ public static class Workarounds
     }
 
     /// <summary>
-    /// Performs the specified action on the value, perfect for VB.NET's <c>With</c> statement.
-    /// Note that VB.NET Structure values must be updated manually in the callback, while classes 
-    /// are not affected.
+    /// Performs the specified action on the value, mimicking VB.NET's <c>With</c> statement.
+    /// Note that VB.NET Structure values must be updated manually in the callback using this
+    /// extension method, while classes are not affected.
     /// </summary>
+    /// <remarks>
+    /// Use the <see cref="DoWithStruct"/> extension method if you want Structure values 
+    /// to be updated automatically.
+    /// </remarks>
     /// <typeparam name="T">The type of the value.</typeparam>
     /// <param name="value">The value to operate on.</param>
     /// <param name="action">The callback action to perform on the value.</param>
     public static void DoWith<T>(this T value, Action<T> action) => action(value);
+
+    /// <summary>
+    /// Performs the specified action on the VB.NET Structure value, mimicking VB.NET's
+    /// <c>With</c> statement. The action is performed on a copy of the value, and 
+    /// the copy is updated in place.
+    /// </summary>
+    /// <typeparam name="T">The type of the Structure value.</typeparam>
+    /// <param name="value">The Structure value to operate on.</param>
+    /// <param name="action">The callback action to perform on the Structure value.</param>
+    public static void DoWithStruct<T>(this ref T value, Action<T> action) where T : struct
+    {
+        T copy = value;
+        action(copy);
+        value = copy;
+    }
 }

@@ -2,9 +2,9 @@
 
 *__Not just a pointer library, but a full comprehensive library tailored for VB.NET__*.
 
-> **New in version 1.0.3**: Added a static class named `SizeOf` that provides compile-time constants for common CLI types, allowing for cross-platform type size calculations, memory layout planning, and buffer calculations.
+> **New in version 1.0.5**: Added `VBMath` interpolation helpers, generic `Interaction.Switch` pattern matching, `Maybe<T>` and `Either<TLeft, TRight>` functional types, and `DoWithStruct` for updating structure values passed to an action.
 
-This NuGet package provides VB.NET developers with C#-like features including safe pointer operations, **functional programming utilities**, **tuple deconstruction**, **workarounds for VB.NET limitations**, and in version 1.0.4, **parameter validation**.
+This NuGet package provides VB.NET developers with C#-like features including safe pointer operations, **functional programming utilities**, **tuple deconstruction**, **workarounds for VB.NET limitations**, **parameter validation**, and additional mathematical helpers.
 
 The library aims to bridge the gap between VB.NET and C# features, enabling VB.NET developers to make full use of **modern programming features** while maintaining the safety and simplicity of the VB.NET language.
 
@@ -25,10 +25,20 @@ The library aims to bridge the gap between VB.NET and C# features, enabling VB.N
 
 ### 🧮 Functional Programming
 - **Pattern matching** expressions
+- **Generic `Interaction.Switch`** for evaluating predicates against output values
 - **Function composition** and method chaining
 - **Memoization** for expensive computations
 - **Currying** and partial function application
 - **Pipeline operators** for fluent APIs
+- **`Maybe<T>`** for safer null handling
+- **`Either<TLeft, TRight>`** for representing success or error values
+
+### 📐 Mathematical Extensions
+- **`Lerp`** and **`InverseLerp`** for linear interpolation
+- **`Remap`** and **`Clamp`** for range calculations
+- **`SmoothStep`** for smooth interpolation
+- **`MoveTowards`** for step-limited value movement
+- **Single- and double-precision overloads** for each helper
 
 ### 🔄 Workarounds
 - **Value swapping** with reference parameters
@@ -39,6 +49,7 @@ The library aims to bridge the gap between VB.NET and C# features, enabling VB.N
 - **Safe array slicing** with bounds checking
 - **Loop signal control** for fine-grained iteration control
 - **`DoWith` extension method** to perform actions with a value (see [Quick Start → Workarounds](#workarounds); note that VB.NET Structure values must be **updated manually** in the callback)
+- **`DoWithStruct` extension method** to update a structure value from inside an action
 
 ### ✅ Parameter Validation
 - **Declarative validation** using attributes
@@ -67,7 +78,7 @@ Install-Package PointersAndWorkaroundsVB
 dotnet add package PointersAndWorkaroundsVB
 
 # Package Reference
-<PackageReference Include="PointersAndWorkaroundsVB" Version="1.0.0" />
+<PackageReference Include="PointersAndWorkaroundsVB" Version="1.0.5" />
 ```
 
 ## Quick Start
@@ -99,18 +110,26 @@ End Using
 ```vb
 Imports PointersAndWorkaroundsVB
 
-' Pattern matching
+' Value-based pattern matching
 Dim result = (3.5F).PatternMatch(
     (Function(x) x < 0, "Negative"),
     (Function(x) x = 0, "Zero"),
     (Function(x) x > 0, "Positive")
 )
 
+' Pattern matching with mapper function
+Dim someObj As Object = 42.6F
+Dim typeResult = someObj.PatternMatch(
+    (Function(x) TypeOf x Is Integer, Function(x) $"Integer: {x}"),
+    (Function(x) TypeOf x Is Single, Function(x) $"Single: {x}"),
+    (Function(x) TypeOf x Is Double, Function(x) $"Double: {x}"),
+    (Function(x) True, Function(x) $"Other: {x}")
+)
+
 ' Function composition
 Dim transform = (Function(x As Integer) x).Compose(
     Function(n) n * 2,
-    Function(n) n + 1,
-    Function(n) n.ToString()
+    Function(n) n + 1
 )
 
 ' Memoization
@@ -120,6 +139,43 @@ Dim expensiveFunction = Function(x As Integer)
 End Function
 
 Dim memoized = expensiveFunction.Memoize()
+
+' Generic switch for the first predicate that returns True
+Dim hour = Date.Now.Hour
+Dim label = Interaction.Switch(
+    (hour < 12, "Morning"),
+    (hour < 18, "Afternoon"),
+    (True, "Evening")
+)
+
+' Optional-value and success/error types
+Dim maybeName As Maybe(Of String) = Maybe(Of String).Some("Alice")
+Dim name = maybeName.GetValueOrDefault("Unknown")
+
+Dim result As Either(Of String, Integer) = 42
+Dim message = result.Match(
+    Function(errorMessage) $"Error: {errorMessage}",
+    Function(value) $"Value: {value}"
+)
+```
+
+### Mathematical Extensions
+
+```vb
+Imports Microsoft.VisualBasic
+Imports PointersAndWorkaroundsVB
+
+' Linear interpolation and inverse interpolation
+Dim midpoint As Single = VBMath.Lerp(10.0F, 20.0F, 0.5F)
+Dim factor As Double = VBMath.InverseLerp(10.0D, 20.0D, 15.0D)
+
+' Range remapping and clamping
+Dim remapped As Double = VBMath.Remap(50.0D, (0.0D, 100.0D), (-1.0D, 1.0D))
+Dim clamped As Single = VBMath.Clamp(midpoint, 0.0F, 1.0F)
+
+' Smooth interpolation and bounded movement
+Dim smooth As Double = VBMath.SmoothStep(0.75D, 0.0D, 1.0D)
+Dim moved As Double = VBMath.MoveTowards(10.0D, 20.0D, 3.0D)
 ```
 
 ### Workarounds
@@ -169,6 +225,13 @@ myVector.DoWith(Sub(vec)
                     myVector = vec  ' Update the vector value
                 End Sub)
 ' Extra note: If you want to keep the original value, no need to update it.
+
+' New in 1.0.5: `DoWithStruct` updates the original structure automatically.
+Dim position As New Vector2(3, 5)
+position.DoWithStruct(Sub(vec)
+                          vec += New Vector2(1, 2)
+                      End Sub)
+' position is now (4, 7)
 ```
 
 ### Enhanced MemoryBlock Features
@@ -380,6 +443,16 @@ Static class providing compile-time constants for CLI type sizes (in bytes):
 - `ForEachAsync` - Async iteration with loop control signals
 - `Slice(array, start, end)` - Safe array slicing with bounds checking
 - `Slice(list, start, end)` - Safe list slicing with bounds checking
+- `DoWith(value, action)` - Perform an action with a class or an already-copied structure value
+- `DoWithStruct(ref value, action)` - Perform an action on a structure copy and write it back to the original
+
+### VBMathExtensions Module
+- `VBMath.Lerp(left, right, factor)` - Linearly interpolate `Single` or `Double` values
+- `VBMath.InverseLerp(left, right, factor)` - Calculate the interpolation factor for a value
+- `VBMath.Remap(value, originalRange, targetRange)` - Remap a value between ranges
+- `VBMath.Clamp(value, minimum, maximum)` - Constrain a value to a range
+- `VBMath.SmoothStep(value, lower, upper)` - Smoothly interpolate within a range
+- `VBMath.MoveTowards(current, target, maxDelta)` - Move toward a target without exceeding the maximum delta
 
 ### Parameter Validation APIs
 - `ValidateParamAttribute` - Declarative parameter validation using attributes
@@ -406,11 +479,19 @@ Static class providing compile-time constants for CLI type sizes (in bytes):
 - `Url` - Parameter must be valid URL
 
 ### FunctionalExtensions Module
-- `PatternMatch` - Pattern matching expressions with predicate-result pairs
+- `PatternMatch` - Pattern matching expressions with predicate-result pairs or predicate-mapper pairs
+- `Interaction.Switch(predicateResultPairs)` - VB.NET-friendly generic switch returning the first matching result
 - `Compose` - Function composition for chaining transformations
 - `Memoize` - Function memoization for caching expensive computations
 - `Curry` - Partial function application (currying)
 - `Pipe` - Pipeline operator simulation for fluent method chaining
+
+### Maybe and Either Types
+- `Maybe(Of T)` - Represents an optional value with `HasValue`, `Value`, `GetValueOrDefault`, and `Map`
+- `Maybe(Of T).Some(value)` - Create a Maybe containing a value
+- `Maybe(Of T).None()` - Create an empty Maybe
+- `Either(Of TLeft, TRight)` - Represents either a left/error value or right/success value
+- `Either.Match(leftMapper, rightMapper)` - Map the left or right branch to a result
 
 ### ValueTupleExtensions Module
 - `Deconstruct` - Deconstruction methods for 2-5 element tuples

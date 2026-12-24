@@ -174,12 +174,17 @@ public static class Workarounds
 #if NET10_0
     public static IAsyncEnumerable<T> MakeAsyncEnumerable<T>(Func<IEnumerable<T>> enumerableFunc)
     {
-        return enumerableFunc().ToAsyncEnumerable();
+        ArgumentNullException.ThrowIfNull(enumerableFunc);
+        return (enumerableFunc() ?? throw new InvalidOperationException("The enumerable factory returned null."))
+            .ToAsyncEnumerable();
     }
 #else
     public static async IAsyncEnumerable<T> MakeAsyncEnumerable<T>(Func<IEnumerable<T>> enumerableFunc)
     {
-        foreach (T item in enumerableFunc())
+        ArgumentNullException.ThrowIfNull(enumerableFunc);
+        IEnumerable<T> enumerable = enumerableFunc()
+            ?? throw new InvalidOperationException("The enumerable factory returned null.");
+        foreach (T item in enumerable)
         {
             yield return item;
         }
@@ -196,11 +201,23 @@ public static class Workarounds
     /// <returns>A task that represents the asynchronous operation.</returns>
     public static async Task ForEachAsync<T>(this IAsyncEnumerable<T> enumerable, Func<T, LoopSignal> loopAction)
     {
+        ArgumentNullException.ThrowIfNull(enumerable);
+        ArgumentNullException.ThrowIfNull(loopAction);
+
         await foreach (T item in enumerable)
         {
             LoopSignal signal = loopAction(item);
-            if (signal == LoopSignal.Continue) continue;
-            else if (signal == LoopSignal.Break) break;
+            switch (signal)
+            {
+                case LoopSignal.Normal:
+                    break;
+                case LoopSignal.Continue:
+                    continue;
+                case LoopSignal.Break:
+                    return;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(loopAction), signal, "The loop action returned an unknown signal.");
+            }
         }
     }
 
@@ -209,13 +226,13 @@ public static class Workarounds
     /// </summary>
     /// <typeparam name="T">The array element type.</typeparam>
     /// <param name="array">The source array.</param>
-    /// <param name="startIndex">The starting index.</param>
-    /// <param name="endIndex">The ending index.</param>
+    /// <param name="startIndex">The inclusive starting index. May equal the array length for an empty slice.</param>
+    /// <param name="endIndex">The exclusive ending index.</param>
     /// <returns>A new array containing the sliced elements.</returns>
     public static T[] Slice<T>(this T[] array, int startIndex, int endIndex)
     {
         ArgumentNullException.ThrowIfNull(array);
-        if (startIndex < 0 || startIndex >= array.Length)
+        if (startIndex < 0 || startIndex > array.Length)
             throw new ArgumentOutOfRangeException(nameof(startIndex));
         if (endIndex < startIndex || endIndex > array.Length)
             throw new ArgumentOutOfRangeException(nameof(endIndex));
@@ -230,14 +247,14 @@ public static class Workarounds
     /// </summary>
     /// <typeparam name="T">The list element type.</typeparam>
     /// <param name="list">The source list.</param>
-    /// <param name="startIndex">The starting index.</param>
-    /// <param name="endIndex">The ending index.</param>
+    /// <param name="startIndex">The inclusive starting index. May equal the list count for an empty slice.</param>
+    /// <param name="endIndex">The exclusive ending index.</param>
     /// <returns>A new list containing the sliced elements.</returns>
     /// <exception cref="ArgumentOutOfRangeException"></exception>
     public static List<T> Slice<T>(this List<T> list, int startIndex, int endIndex)
     {
         ArgumentNullException.ThrowIfNull(list);
-        if (startIndex < 0 || startIndex >= list.Count)
+        if (startIndex < 0 || startIndex > list.Count)
             throw new ArgumentOutOfRangeException(nameof(startIndex));
         if (endIndex < startIndex || endIndex > list.Count)
             throw new ArgumentOutOfRangeException(nameof(endIndex));
@@ -257,20 +274,30 @@ public static class Workarounds
     /// <typeparam name="T">The type of the value.</typeparam>
     /// <param name="value">The value to operate on.</param>
     /// <param name="action">The callback action to perform on the value.</param>
-    public static void DoWith<T>(this T value, Action<T> action) => action(value);
+    public static void DoWith<T>(this T value, Action<T> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        action(value);
+    }
 
     /// <summary>
     /// Performs the specified action on the VB.NET Structure value, mimicking VB.NET's
-    /// <c>With</c> statement. The action is performed on a copy of the value, and 
-    /// the copy is updated in place.
+    /// <c>With</c> statement. The action is performed on the value in place.
     /// </summary>
     /// <typeparam name="T">The type of the Structure value.</typeparam>
     /// <param name="value">The Structure value to operate on.</param>
-    /// <param name="action">The callback action to perform on the Structure value.</param>
-    public static void DoWithStruct<T>(this ref T value, Action<T> action) where T : struct
+    /// <param name="action">The action to perform on the Structure value.</param>
+    public static void DoWithStruct<T>(this ref T value, StructRefAction<T> action)
+        where T : struct
     {
-        T copy = value;
-        action(copy);
-        value = copy;
+        ArgumentNullException.ThrowIfNull(action);
+        action(ref value);
     }
+
+    /// <summary>
+    /// Delegate type for actions that operate on Structure values by reference.
+    /// </summary>
+    /// <typeparam name="T">The type of the Structure value.</typeparam>
+    /// <param name="value">The Structure value to operate on.</param>
+    public delegate void StructRefAction<T>(ref T value) where T : struct;
 }

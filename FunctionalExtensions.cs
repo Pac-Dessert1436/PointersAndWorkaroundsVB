@@ -25,8 +25,10 @@ public static class FunctionalExtensions
     /// <returns>The matched output value.</returns>
     public static TOutput PatternMatch<TInput, TOutput>(this TInput input, params (Func<TInput, bool> pattern, TOutput result)[] patterns)
     {
+        ArgumentNullException.ThrowIfNull(patterns);
         foreach (var (pattern, result) in patterns)
         {
+            ArgumentNullException.ThrowIfNull(pattern);
             if (pattern(input)) return result;
         }
         throw new InvalidOperationException("No pattern matched the input value.");
@@ -43,9 +45,15 @@ public static class FunctionalExtensions
     /// <returns>The matched output value.</returns>
     public static TOutput PatternMatch<TInput, TOutput>(this TInput input, params (Func<TInput, bool> pattern, Func<TInput, TOutput> resultMapper)[] patterns)
     {
+        ArgumentNullException.ThrowIfNull(patterns);
         foreach (var (pattern, resultMapper) in patterns)
         {
-            if (pattern(input)) return resultMapper(input);
+            ArgumentNullException.ThrowIfNull(pattern);
+            if (pattern(input))
+            {
+                ArgumentNullException.ThrowIfNull(resultMapper);
+                return resultMapper(input);
+            }
         }
         throw new InvalidOperationException("No pattern matched the input value.");
     }
@@ -62,6 +70,7 @@ public static class FunctionalExtensions
         /// <returns>The matched output value.</returns>
         public static T Switch<T>(params (bool Predicate, T Result)[] VarExpr)
         {
+            ArgumentNullException.ThrowIfNull(VarExpr);
             foreach (var (Predicate, Result) in VarExpr)
             {
                 if (Predicate) return Result;
@@ -79,8 +88,10 @@ public static class FunctionalExtensions
     /// <returns>The transformed value.</returns>
     public static T Compose<T>(this T value, params Func<T, T>[] functions)
     {
+        ArgumentNullException.ThrowIfNull(functions);
         foreach (var func in functions)
         {
+            ArgumentNullException.ThrowIfNull(func);
             value = func(value);
         }
         return value;
@@ -96,15 +107,21 @@ public static class FunctionalExtensions
     public static Func<TInput, TOutput> Memoize<TInput, TOutput>(this Func<TInput, TOutput> func)
         where TInput : notnull
     {
+        ArgumentNullException.ThrowIfNull(func);
         var cache = new Dictionary<TInput, TOutput>();
+        var cacheLock = new object();
         return input =>
         {
-            if (!cache.TryGetValue(input, out var result))
+            ArgumentNullException.ThrowIfNull(input);
+            lock (cacheLock)
             {
-                result = func(input);
-                cache[input] = result;
+                if (!cache.TryGetValue(input, out var result))
+                {
+                    result = func(input);
+                    cache[input] = result;
+                }
+                return result;
             }
-            return result;
         };
     }
 
@@ -119,6 +136,7 @@ public static class FunctionalExtensions
     /// <returns>A function that takes the second argument.</returns>
     public static Func<T2, TResult> Curry<T1, T2, TResult>(this Func<T1, T2, TResult> func, T1 arg1)
     {
+        ArgumentNullException.ThrowIfNull(func);
         return arg2 => func(arg1, arg2);
     }
 
@@ -130,7 +148,11 @@ public static class FunctionalExtensions
     /// <param name="value">The value to pipe.</param>
     /// <param name="func">The function to apply.</param>
     /// <returns>The result of applying the function.</returns>
-    public static TResult Pipe<T, TResult>(this T value, Func<T, TResult> func) => func(value);
+    public static TResult Pipe<T, TResult>(this T value, Func<T, TResult> func)
+    {
+        ArgumentNullException.ThrowIfNull(func);
+        return func(value);
+    }
 }
 
 /// <summary>
@@ -150,9 +172,9 @@ public readonly struct Maybe<T>(T value)
     public bool HasValue => _hasValue;
 
     /// <summary>
-    /// Returns the value if the Maybe has a value, or throws an NullReferenceException otherwise.
+    /// Returns the value if the Maybe has a value, or throws an InvalidOperationException otherwise.
     /// </summary>
-    public T Value => _hasValue ? _value : throw new NullReferenceException("Maybe has no value");
+    public T Value => _hasValue ? _value : throw new InvalidOperationException("Maybe has no value.");
 
     /// <summary>
     /// Returns the value if the Maybe has a value, or the default value otherwise.
@@ -170,6 +192,7 @@ public readonly struct Maybe<T>(T value)
     /// <returns>The result of applying the function.</returns>
     public Maybe<TResult> Map<TResult>(Func<T, TResult> mapper)
     {
+        ArgumentNullException.ThrowIfNull(mapper);
         return _hasValue ? new Maybe<TResult>(mapper(_value)) : default;
     }
 
@@ -229,6 +252,18 @@ public readonly struct Either<TLeft, TRight>
     }
 
     /// <summary>
+    /// Creates an Either containing a left (error) value.
+    /// Use this factory when the left and right types are the same.
+    /// </summary>
+    public static Either<TLeft, TRight> FromLeft(TLeft left) => new(left);
+
+    /// <summary>
+    /// Creates an Either containing a right (success) value.
+    /// Use this factory when the left and right types are the same.
+    /// </summary>
+    public static Either<TLeft, TRight> FromRight(TRight right) => new(right);
+
+    /// <summary>
     /// Whether the Either is a right (success) value.
     /// </summary>
     public bool IsRight => _isRight;
@@ -259,8 +294,12 @@ public readonly struct Either<TLeft, TRight>
     /// <param name="left">The function to apply to the left (error) value.</param>
     /// <param name="right">The function to apply to the right (success) value.</param>
     /// <returns>The result of the function application.</returns>
-    public TResult Match<TResult>(Func<TLeft, TResult> left, Func<TRight, TResult> right) =>
-        _isRight ? right(_right) : left(_left);
+    public TResult Match<TResult>(Func<TLeft, TResult> left, Func<TRight, TResult> right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        return _isRight ? right(_right) : left(_left);
+    }
 
     /// <summary>
     /// Creates an Either from a left (error) value.

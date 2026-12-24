@@ -16,6 +16,8 @@ public unsafe class MemoryBlock : IDisposable
     private void* _memory; // Pointer to the allocated memory block
     private int _sizeInBytes; // Size of the memory block in bytes
     private bool _isDisposed; // Flag indicating whether the memory block is disposed
+    private readonly bool _ownsMemory = true;
+    private readonly Action? _validatePointerOwner;
 
     /// <summary>
     /// Allocates a new memory block of the specified size.
@@ -34,8 +36,9 @@ public unsafe class MemoryBlock : IDisposable
     }
 
     /// <summary>
-    /// Creates a memory block from an existing pointer.
-    /// Use with caution - the caller is responsible for the lifetime of the pointer.
+    /// Creates a non-owning memory block view over an existing pointer.
+    /// The pointer must remain undisposed while this view or pointers created from it are used.
+    /// Disposing the view does not free the pointer's memory.
     /// </summary>
     /// <param name="pointer">The existing pointer.</param>
     /// <param name="sizeInBytes">The size of the memory block in bytes.</param>
@@ -44,17 +47,22 @@ public unsafe class MemoryBlock : IDisposable
     {
         ArgumentNullException.ThrowIfNull(pointer);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sizeInBytes);
+        pointer.EnsureNotDisposed();
+        if (sizeInBytes > (long)pointer.Length * sizeof(T))
+            throw new ArgumentOutOfRangeException(nameof(sizeInBytes), "The requested view exceeds the pointer length.");
 
-        return new MemoryBlock(pointer.RawPointer, sizeInBytes);
+        return new MemoryBlock(pointer.RawPointer, sizeInBytes, pointer.EnsureNotDisposed);
     }
 
     /// <summary>
     /// Private constructor for creating MemoryBlock from existing pointer.
     /// </summary>
-    private MemoryBlock(void* ptr, int sizeInBytes)
+    private MemoryBlock(void* ptr, int sizeInBytes, Action validatePointerOwner)
     {
         _memory = ptr;
         _sizeInBytes = sizeInBytes;
+        _ownsMemory = false;
+        _validatePointerOwner = validatePointerOwner;
     }
 
     /// <summary>
@@ -66,13 +74,21 @@ public unsafe class MemoryBlock : IDisposable
     /// <returns>A new <see cref="MemoryBlock"/> instance.</returns>
     public static MemoryBlock Allocate<T>(int elementCount) where T : unmanaged
     {
-        return new MemoryBlock(elementCount * sizeof(T));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(elementCount);
+        return new MemoryBlock(checked(elementCount * sizeof(T)));
     }
 
     /// <summary>
     /// Gets the size of the memory block in bytes.
     /// </summary>
-    public int SizeInBytes => _sizeInBytes;
+    public int SizeInBytes
+    {
+        get
+        {
+            EnsureNotDisposed();
+            return _sizeInBytes;
+        }
+    }
 
     /// <summary>
     /// Gets a value indicating whether the memory block is disposed.
@@ -83,7 +99,14 @@ public unsafe class MemoryBlock : IDisposable
     /// Gets the address of the memory block as IntPtr.
     /// Useful for interop scenarios where VB.NET needs to pass memory addresses.
     /// </summary>
-    public IntPtr Address => (IntPtr)_memory;
+    public IntPtr Address
+    {
+        get
+        {
+            EnsureNotDisposed();
+            return (IntPtr)_memory;
+        }
+    }
 
     /// <summary>
     /// Creates a typed pointer from this memory block.
@@ -94,13 +117,14 @@ public unsafe class MemoryBlock : IDisposable
     /// <returns>A new <see cref="Pointer{T}"/> instance.</returns>
     public Pointer<T> AsPointer<T>(int elementCount) where T : unmanaged
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
+        ArgumentOutOfRangeException.ThrowIfNegative(elementCount);
 
-        int requiredSize = elementCount * sizeof(T);
+        int requiredSize = checked(elementCount * sizeof(T));
         if (requiredSize > _sizeInBytes)
             throw new ArgumentException("Memory block is too small for the specified number of elements.");
 
-        return new Pointer<T>((T*)_memory, elementCount);
+        return new Pointer<T>((T*)_memory, elementCount, memoryBlockOwner: this);
     }
 
     /// <summary>
@@ -110,7 +134,7 @@ public unsafe class MemoryBlock : IDisposable
     /// <param name="value">The byte value to fill with.</param>
     public void Fill(byte value)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
 
         byte* ptr = (byte*)_memory;
         for (int i = 0; i < _sizeInBytes; i++)
@@ -126,7 +150,7 @@ public unsafe class MemoryBlock : IDisposable
     /// <param name="value">The value to fill with.</param>
     public void Fill<T>(T value) where T : unmanaged
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
 
         T* ptr = (T*)_memory;
         int elementCount = _sizeInBytes / sizeof(T);
@@ -146,22 +170,27 @@ public unsafe class MemoryBlock : IDisposable
     /// <param name="count">The number of elements to copy.</param>
     public void CopyFrom<T>(T[] array, int startIndex = 0, int count = 0) where T : unmanaged
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(array);
+        ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
+        if (startIndex > array.Length)
+            throw new ArgumentOutOfRangeException(nameof(startIndex));
 
         if (count == 0) count = array.Length - startIndex;
-        if (startIndex < 0 || startIndex >= array.Length)
-            throw new ArgumentOutOfRangeException(nameof(startIndex));
-        if (count < 0 || startIndex + count > array.Length)
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (count > array.Length - startIndex)
             throw new ArgumentOutOfRangeException(nameof(count));
 
-        int requiredSize = count * sizeof(T);
+        int requiredSize = checked(count * sizeof(T));
         if (requiredSize > _sizeInBytes)
             throw new ArgumentException("Memory block is too small for the specified number of elements.");
+        if (count == 0) return;
 
-        fixed (T* source = &array[startIndex])
+        fixed (T* arrayStart = array)
         {
-            Buffer.MemoryCopy(source, _memory, _sizeInBytes, requiredSize);
+            T* source = arrayStart + startIndex;
+            new ReadOnlySpan<T>(source, count)
+                .CopyTo(new Span<T>(_memory, count));
         }
     }
 
@@ -174,22 +203,27 @@ public unsafe class MemoryBlock : IDisposable
     /// <param name="count">The number of elements to copy.</param>
     public void CopyTo<T>(T[] array, int startIndex = 0, int count = 0) where T : unmanaged
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(array);
+        ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
+        if (startIndex > array.Length)
+            throw new ArgumentOutOfRangeException(nameof(startIndex));
 
         if (count == 0) count = array.Length - startIndex;
-        if (startIndex < 0 || startIndex >= array.Length)
-            throw new ArgumentOutOfRangeException(nameof(startIndex));
-        if (count < 0 || startIndex + count > array.Length)
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (count > array.Length - startIndex)
             throw new ArgumentOutOfRangeException(nameof(count));
 
-        int requiredSize = count * sizeof(T);
+        int requiredSize = checked(count * sizeof(T));
         if (requiredSize > _sizeInBytes)
             throw new ArgumentException("Memory block does not contain enough data for the specified number of elements.");
+        if (count == 0) return;
 
-        fixed (T* destination = &array[startIndex])
+        fixed (T* arrayStart = array)
         {
-            Buffer.MemoryCopy(_memory, destination, count * sizeof(T), requiredSize);
+            T* destination = arrayStart + startIndex;
+            new ReadOnlySpan<T>(_memory, count)
+                .CopyTo(new Span<T>(destination, count));
         }
     }
 
@@ -201,9 +235,10 @@ public unsafe class MemoryBlock : IDisposable
     /// <returns>A span over the memory block.</returns>
     public Span<T> AsSpan<T>(int elementCount) where T : unmanaged
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
+        ArgumentOutOfRangeException.ThrowIfNegative(elementCount);
 
-        int requiredSize = elementCount * sizeof(T);
+        int requiredSize = checked(elementCount * sizeof(T));
         if (requiredSize > _sizeInBytes)
             throw new ArgumentException("Memory block is too small for the specified number of elements.");
 
@@ -218,9 +253,10 @@ public unsafe class MemoryBlock : IDisposable
     /// <returns>A read-only span over the memory block.</returns>
     public ReadOnlySpan<T> AsReadOnlySpan<T>(int elementCount) where T : unmanaged
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
+        ArgumentOutOfRangeException.ThrowIfNegative(elementCount);
 
-        int requiredSize = elementCount * sizeof(T);
+        int requiredSize = checked(elementCount * sizeof(T));
         if (requiredSize > _sizeInBytes)
             throw new ArgumentException("Memory block is too small for the specified number of elements.");
 
@@ -235,8 +271,10 @@ public unsafe class MemoryBlock : IDisposable
     /// <param name="count">The number of bytes to copy. If 0, copies the entire memory block.</param>
     public void CopyTo(MemoryBlock destination, int count = 0)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(destination);
+        destination.EnsureNotDisposed();
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
 
         int bytesToCopy = count == 0 ? _sizeInBytes : count;
         if (bytesToCopy > _sizeInBytes)
@@ -244,7 +282,9 @@ public unsafe class MemoryBlock : IDisposable
         if (bytesToCopy > destination._sizeInBytes)
             throw new ArgumentException("Destination memory block does not have enough space.");
 
-        Buffer.MemoryCopy(_memory, destination._memory, destination._sizeInBytes, bytesToCopy);
+        if (bytesToCopy == 0) return;
+        new ReadOnlySpan<byte>(_memory, bytesToCopy)
+            .CopyTo(new Span<byte>(destination._memory, bytesToCopy));
     }
 
     /// <summary>
@@ -264,12 +304,12 @@ public unsafe class MemoryBlock : IDisposable
     {
         if (!_isDisposed)
         {
-            if (_memory is not null)
+            if (_ownsMemory && _memory is not null)
             {
                 Marshal.FreeHGlobal((IntPtr)_memory);
-                _memory = null;
             }
 
+            _memory = null;
             _sizeInBytes = 0;
             _isDisposed = true;
         }
@@ -292,5 +332,11 @@ public unsafe class MemoryBlock : IDisposable
         return _isDisposed
             ? "MemoryBlock [Disposed]"
             : $"MemoryBlock [Address: {Address}, Size: {_sizeInBytes} bytes]";
+    }
+
+    internal void EnsureNotDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_isDisposed, nameof(MemoryBlock));
+        _validatePointerOwner?.Invoke();
     }
 }

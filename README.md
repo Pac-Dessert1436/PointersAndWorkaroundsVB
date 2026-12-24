@@ -2,7 +2,7 @@
 
 *__Not just a pointer library, but a full comprehensive library tailored for VB.NET__*.
 
-> **New in version 1.0.5**: Added `VBMath` interpolation helpers, generic `Interaction.Switch` pattern matching, `Maybe<T>` and `Either<TLeft, TRight>` functional types, and `DoWithStruct` for updating structure values passed to an action.
+> **Version 1.0.6** fixes a critical `DoWithStruct` issue and additional memory-safety and validation defects. Features introduced in 1.0.5 include mathematical extensions for `VBMath`, generic `Interaction.Switch` pattern matching, and the `Maybe<T>` and `Either<TLeft, TRight>` functional types. **Version 1.0.5 has a broken `DoWithStruct` implementation; upgrade to 1.0.6.**
 
 This NuGet package provides VB.NET developers with C#-like features including safe pointer operations, **functional programming utilities**, **tuple deconstruction**, **workarounds for VB.NET limitations**, **parameter validation**, and additional mathematical helpers.
 
@@ -56,7 +56,7 @@ The library aims to bridge the gap between VB.NET and C# features, enabling VB.N
 - **Multiple validation rules** including null, empty, numeric, string validation
 - **Custom constraints** like length ranges, value ranges, regex patterns
 - **Built-in validators** for email, URL, and common patterns
-- **Reflection-based validation** for automatic parameter checking
+- **Reflection-based validation** when explicitly invoked
 
 ### 📦 Tuple Deconstruction
 - **Value tuple extensions** for VB.NET
@@ -78,7 +78,7 @@ Install-Package PointersAndWorkaroundsVB
 dotnet add package PointersAndWorkaroundsVB
 
 # Package Reference
-<PackageReference Include="PointersAndWorkaroundsVB" Version="1.0.5" />
+<PackageReference Include="PointersAndWorkaroundsVB" Version="1.0.6" />
 ```
 
 ## Quick Start
@@ -90,12 +90,12 @@ Imports PointersAndWorkaroundsVB
 
 ' Create a pointer from an array
 Dim numbers() As Integer = {1, 2, 3, 4, 5}
-Dim ptr = Pointer.Create(numbers)
-
-' Access elements safely
-For i As Integer = 0 To Pointer.UBound(ptr)
-    Console.WriteLine(ptr(i))
-Next
+Using ptr = Pointer.Create(numbers)
+    ' Access elements safely while the array remains pinned.
+    For i As Integer = 0 To Pointer.UBound(ptr)
+        Console.WriteLine(ptr(i))
+    Next
+End Using
 
 ' Memory block allocation
 Using memoryBlock As New MemoryBlock(1024)
@@ -226,9 +226,10 @@ myVector.DoWith(Sub(vec)
                 End Sub)
 ' Extra note: If you want to keep the original value, no need to update it.
 
-' New in 1.0.5: `DoWithStruct` updates the original structure automatically.
+' `DoWithStruct` passes the original structure by reference to the callback.
 Dim position As New Vector2(3, 5)
-position.DoWithStruct(Sub(vec)
+' VB's ByRef lambda parameter lets the callback update the original structure.
+position.DoWithStruct(Sub(ByRef vec As Vector2)
                           vec += New Vector2(1, 2)
                       End Sub)
 ' position is now (4, 7)
@@ -240,7 +241,7 @@ position.DoWithStruct(Sub(vec)
 Imports PointersAndWorkaroundsVB
 
 ' Create memory block with zero initialization
-Using memoryBlock As New MemoryBlock(1024, zeroMemory:=True)
+Using memoryBlock As New MemoryBlock(1024, initMemoryToZero:=True)
     ' Copy data from managed array
     Dim sourceData() As Integer = {1, 2, 3, 4, 5}
     memoryBlock.CopyFrom(sourceData)
@@ -258,8 +259,10 @@ End Using
 
 ' Create memory block from existing pointer (advanced usage)
 Using existingPtr As Pointer(Of Integer) = GetSomePointer()
-    Dim referencedBlock = MemoryBlock.FromPointer(existingPtr, 256)
-    ' ... then work with the referenced block
+    ' This is a non-owning view; keep existingPtr alive until the view is disposed.
+    Using referencedBlock = MemoryBlock.FromPointer(existingPtr, existingPtr.Length * existingPtr.ElementSize)
+        ' ... then work with the referenced block
+    End Using
 End Using
 ```
 
@@ -292,7 +295,7 @@ Public Sub ProcessUser(
     <ValidateParam(ValidationRule.NotNullOrEmpty)> username As String,
     <ValidateParam(ValidationRule.Email)> email As String,
     <ValidateParam(ValidationRule.AlwaysPositive)> age As Integer)
-    ' Parameters are automatically validated before method execution
+    ' Call ParameterValidation.ValidateParameters explicitly to validate arguments.
     Console.WriteLine($"Processing user: {username}, {email}, {age}")
 End Sub
 
@@ -301,13 +304,13 @@ Public Sub ProcessData(
     <ValidateParam(ValidationRule.NotNullOrEmpty, MinLength:=3, MaxLength:=50)> name As String,
     <ValidateParam(ValidationRule.AlwaysPositive, MinValue:=18, MaxValue:=120)> age As Integer,
     <ValidateParam(ValidationRule.Url)> website As String)
-    ' All validation rules are checked automatically
+    ' Call ParameterValidation.ValidateParameters explicitly to validate arguments.
     Console.WriteLine($"Processing: {name}, {age}, {website}")
 End Sub
 
-' Manual validation using ParameterValidator
+' Manual validation using ParameterValidation
 Public Sub ValidateManually(value As String)
-    ParameterValidator.Validate(
+    ParameterValidation.Validate(
         value,
         ValidationRule.NotNullOrWhitespace,
         "value",
@@ -323,7 +326,7 @@ Public Sub ValidateMethodParameters()
     Dim parameters = {"john_doe", "john@example.com", 25}
     
     ParameterValidation.ValidateParameters(methodInfo, parameters)
-    ' All parameters are validated automatically
+    ' This explicit call applies the parameter attributes.
 End Sub
 
 ' Combined validation rules
@@ -333,7 +336,7 @@ Public Sub ProcessComplexData(
     <ValidateParam(ValidationRule.AlwaysPositive, 
                   MinValue:=0, MaxValue:=100)> percentage As Double,
     <ValidateParam(ValidationRule.Finite)> measurement As Double)
-    ' Multiple validation rules applied automatically
+    ' The combined constraints are applied when validation is invoked.
     Console.WriteLine($"Processing: {description}, {percentage}%, {measurement}")
 End Sub
 ```
@@ -420,14 +423,15 @@ Static class providing compile-time constants for CLI type sizes (in bytes):
 | `SizeOf.Boolean` | Boolean | 1 |
 
 ### Pointer Class
-- `Pointer.Create(array)` - Create a typed pointer from an array
+- `Pointer.Create(array)` - Create a typed pointer from an array; it remains pinned until disposed
 - `Pointer.UBound(ptr)` - Get the upper bound of a pointer
 - `Pointer<T>` - Generic pointer class with indexer access
+- `Pointer<T>.Offset(offset)` - Create a bounded view tied to the source pointer's lifetime
 
 ### MemoryBlock Class
-- `MemoryBlock(sizeInBytes, zeroMemory)` - Allocate unmanaged memory with optional zero initialization
+- `MemoryBlock(sizeInBytes, initMemoryToZero)` - Allocate unmanaged memory with optional zero initialization
 - `MemoryBlock.Allocate<T>(elementCount)` - Type-safe allocation
-- `MemoryBlock.FromPointer<T>(pointer, sizeInBytes)` - Create memory block from existing Pointer(Of T)
+- `MemoryBlock.FromPointer<T>(pointer, sizeInBytes)` - Create a non-owning view over an existing pointer; disposing the view does not free the pointer's memory
 - `AsPointer<T>(elementCount)` - Create typed pointer from memory block
 - `Fill(byte)` / `Fill<T>(T)` - Fill memory with byte or typed value
 - `CopyFrom<T>(array)` - Copy data from managed array to memory block
@@ -444,7 +448,7 @@ Static class providing compile-time constants for CLI type sizes (in bytes):
 - `Slice(array, start, end)` - Safe array slicing with bounds checking
 - `Slice(list, start, end)` - Safe list slicing with bounds checking
 - `DoWith(value, action)` - Perform an action with a class or an already-copied structure value
-- `DoWithStruct(ref value, action)` - Perform an action on a structure copy and write it back to the original
+- `DoWithStruct(ref value, action)` - Pass the original structure by reference to the action
 
 ### VBMathExtensions Module
 - `VBMath.Lerp(left, right, factor)` - Linearly interpolate `Single` or `Double` values
@@ -491,6 +495,7 @@ Static class providing compile-time constants for CLI type sizes (in bytes):
 - `Maybe(Of T).Some(value)` - Create a Maybe containing a value
 - `Maybe(Of T).None()` - Create an empty Maybe
 - `Either(Of TLeft, TRight)` - Represents either a left/error value or right/success value
+- `Either(Of TLeft, TRight).FromLeft(value)` / `.FromRight(value)` - Select a branch explicitly, including when both types match
 - `Either.Match(leftMapper, rightMapper)` - Map the left or right branch to a result
 
 ### ValueTupleExtensions Module
@@ -526,7 +531,7 @@ Dim messageSize As Integer =
     payload.Length * SizeOf.Byte  ' Actual payload
 
 ' Allocate appropriate buffer
-Using buffer As New MemoryBlock(messageSize, zeroMemory:=True)
+Using buffer As New MemoryBlock(messageSize, initMemoryToZero:=True)
     ' ... write message fields
 End Using
 ```

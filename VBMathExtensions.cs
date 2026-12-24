@@ -41,6 +41,8 @@ public static class VBMathExtensions
         /// <returns>The remapped value in the target range.</returns>
         public static float Remap(float Value, (float, float) Original, (float, float) Target)
         {
+            if (Original.Item1 == Original.Item2)
+                throw new ArgumentException("The original range must have non-zero length.", nameof(Original));
             return (Value - Original.Item1) / (Original.Item2 - Original.Item1) *
                    (Target.Item2 - Target.Item1) + Target.Item1;
         }
@@ -54,6 +56,8 @@ public static class VBMathExtensions
         /// <returns>The remapped value in the target range.</returns>
         public static double Remap(double Value, (double, double) Original, (double, double) Target)
         {
+            if (Original.Item1 == Original.Item2)
+                throw new ArgumentException("The original range must have non-zero length.", nameof(Original));
             return (Value - Original.Item1) / (Original.Item2 - Original.Item1) *
                    (Target.Item2 - Target.Item1) + Target.Item1;
         }
@@ -67,6 +71,8 @@ public static class VBMathExtensions
         /// <returns>The clamped value.</returns>
         public static float Clamp(float Value, float Minimum = 0.0f, float Maximum = 1.0f)
         {
+            if (Minimum > Maximum)
+                throw new ArgumentException("Minimum must not exceed Maximum.");
             return Math.Max(Minimum, Math.Min(Maximum, Value));
         }
 
@@ -79,6 +85,8 @@ public static class VBMathExtensions
         /// <returns>The clamped value.</returns>
         public static double Clamp(double Value, double Minimum = 0.0d, double Maximum = 1.0d)
         {
+            if (Minimum > Maximum)
+                throw new ArgumentException("Minimum must not exceed Maximum.");
             return Math.Max(Minimum, Math.Min(Maximum, Value));
         }
 
@@ -91,6 +99,8 @@ public static class VBMathExtensions
         /// <returns>The interpolated value.</returns>
         public static float InverseLerp(float Left, float Right, float Factor)
         {
+            if (Left == Right)
+                throw new ArgumentException("The interpolation range must have non-zero length.");
             return (Factor - Left) / (Right - Left);
         }
 
@@ -103,6 +113,8 @@ public static class VBMathExtensions
         /// <returns>The interpolated value.</returns>
         public static double InverseLerp(double Left, double Right, double Factor)
         {
+            if (Left == Right)
+                throw new ArgumentException("The interpolation range must have non-zero length.");
             return (Factor - Left) / (Right - Left);
         }
 
@@ -115,6 +127,8 @@ public static class VBMathExtensions
         /// <returns>The interpolated value.</returns>
         public static float SmoothStep(float Value, float Lower, float Upper)
         {
+            if (Lower == Upper)
+                throw new ArgumentException("The interpolation range must have non-zero length.");
             float t = Clamp((Value - Lower) / (Upper - Lower), 0.0f, 1.0f);
             return t * t * (3.0f - 2.0f * t);
         }
@@ -128,6 +142,8 @@ public static class VBMathExtensions
         /// <returns>The interpolated value.</returns>
         public static double SmoothStep(double Value, double Lower, double Upper)
         {
+            if (Lower == Upper)
+                throw new ArgumentException("The interpolation range must have non-zero length.");
             double t = Clamp((Value - Lower) / (Upper - Lower), 0.0d, 1.0d);
             return t * t * (3.0d - 2.0d * t);
         }

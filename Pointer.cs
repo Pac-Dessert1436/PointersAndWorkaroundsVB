@@ -1,5 +1,7 @@
 namespace PointersAndWorkaroundsVB;
 
+using System.Runtime.InteropServices;
+
 /// <summary>
 /// Pointer utilities for VB.NET - provides safe pointer operations since VB.NET
 /// lacks native support for unsafe code and pointer arithmetic.
@@ -25,7 +27,11 @@ public static class Pointer
     /// </summary>
     /// <param name="ptr">The pointer to get the upper bound for.</param>
     /// <returns>The upper bound index of the pointer.</returns>
-    public static int UBound<T>(Pointer<T> ptr) where T : unmanaged => ptr.Length - 1;
+    public static int UBound<T>(Pointer<T> ptr) where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(ptr);
+        return ptr.Length - 1;
+    }
 }
 
 /// <summary>
@@ -35,47 +41,66 @@ public static class Pointer
 /// <typeparam name="T">The unmanaged type of elements in the pointer.</typeparam>
 public unsafe class Pointer<T> : IDisposable where T : unmanaged
 {
-    private readonly T* _ptr; // Pointer to the first element of type T
-    private int _length; // Number of elements
-    private bool _isDisposed = false; // To detect redundant calls
+    private readonly T* _ptr;
+    private readonly int _length;
+    private readonly Pointer<T>? _parent;
+    private readonly MemoryBlock? _memoryBlockOwner;
+    private GCHandle _pinnedArray;
+    private bool _isDisposed;
 
     internal T* RawPointer => _ptr;
 
     /// <summary>
-    /// Creates a pointer from an existing array (internally pins the array to prevent GC movement).
-    /// VB.NET cannot perform this operation natively.
+    /// Creates a pointer from an existing array and keeps it pinned until this pointer is disposed.
+    /// Disposing the pointer releases the pin without modifying the array contents.
     /// </summary>
     public Pointer(T[] array)
     {
         ArgumentNullException.ThrowIfNull(array);
         _length = array.Length;
-        fixed (T* p = array) // Pin the array to prevent GC movement
-        {
-            _ptr = p;
-        }
+        _pinnedArray = GCHandle.Alloc(array, GCHandleType.Pinned);
+        _ptr = (T*)_pinnedArray.AddrOfPinnedObject();
     }
 
     /// <summary>
     /// Creates a pointer from a raw pointer and length, ensuring the pointer points to valid 
     /// memory. Note that VB.NET does not support raw pointers.
     /// </summary>
-    internal Pointer(T* ptr, int length)
+    internal Pointer(T* ptr, int length, Pointer<T>? parent = null, MemoryBlock? memoryBlockOwner = null)
     {
-        ArgumentNullException.ThrowIfNull(ptr);
-        _ptr = ptr;
         ArgumentOutOfRangeException.ThrowIfNegative(length);
+        if (ptr == null && length != 0)
+            throw new ArgumentNullException(nameof(ptr));
+
+        _ptr = ptr;
         _length = length;
+        _parent = parent;
+        _memoryBlockOwner = memoryBlockOwner;
     }
 
     /// <summary>
     /// Gets the number of elements in the pointer.
     /// </summary>
-    public int Length => _length;
+    public int Length
+    {
+        get
+        {
+            EnsureNotDisposed();
+            return _length;
+        }
+    }
 
     /// <summary>
     /// Gets a value indicating whether the pointer is null.
     /// </summary>
-    public bool IsNull => _ptr == null;
+    public bool IsNull
+    {
+        get
+        {
+            EnsureNotDisposed();
+            return _ptr == null;
+        }
+    }
 
     /// <summary>
     /// Gets the size of each element in bytes.
@@ -95,14 +120,16 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
-            if (index < 0 || index >= _length) throw new IndexOutOfRangeException();
+            EnsureNotDisposed();
+            ArgumentOutOfRangeException.ThrowIfNegative(index);
+            if (index >= _length) throw new ArgumentOutOfRangeException(nameof(index));
             return *(_ptr + index); // Pointer offset access
         }
         set
         {
-            ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
-            if (index < 0 || index >= _length) throw new IndexOutOfRangeException();
+            EnsureNotDisposed();
+            ArgumentOutOfRangeException.ThrowIfNegative(index);
+            if (index >= _length) throw new ArgumentOutOfRangeException(nameof(index));
             *(_ptr + index) = value; // Pointer offset assignment
         }
     }
@@ -110,18 +137,26 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     /// <summary>
     /// Gets the address of the first element (as IntPtr for cross-language interop).
     /// </summary>
-    public IntPtr Address => (IntPtr)_ptr;
+    public IntPtr Address
+    {
+        get
+        {
+            EnsureNotDisposed();
+            return (IntPtr)_ptr;
+        }
+    }
 
     /// <summary>
     /// Creates a new pointer at the specified offset from the current pointer.
     /// </summary>
+    /// <remarks>The returned pointer depends on this pointer's lifetime.</remarks>
     /// <param name="offset">The number of elements to offset.</param>
     /// <returns>A new pointer at the specified offset.</returns>
     public Pointer<T> Offset(int offset)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
-        if (offset < 0 || offset >= _length) throw new ArgumentOutOfRangeException(nameof(offset));
-        return new Pointer<T>(_ptr + offset, _length - offset);
+        EnsureNotDisposed();
+        if (offset < 0 || offset > _length) throw new ArgumentOutOfRangeException(nameof(offset));
+        return new Pointer<T>(_ptr + offset, _length - offset, this, _memoryBlockOwner);
     }
 
     /// <summary>
@@ -131,8 +166,10 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     /// <param name="count">The number of elements to copy. If 0, copies all elements.</param>
     public void CopyTo(Pointer<T> destination, int count = 0)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
+        EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(destination);
+        destination.EnsureNotDisposed();
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
 
         int elementsToCopy = count == 0 ? _length : count;
         if (elementsToCopy > _length)
@@ -140,7 +177,8 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
         if (elementsToCopy > destination.Length)
             throw new ArgumentException("Destination pointer does not have enough space.");
 
-        Buffer.MemoryCopy(_ptr, destination._ptr, destination.Length * sizeof(T), elementsToCopy * sizeof(T));
+        new ReadOnlySpan<T>(_ptr, elementsToCopy)
+            .CopyTo(new Span<T>(destination._ptr, elementsToCopy));
     }
 
     /// <summary>
@@ -150,8 +188,9 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     /// <param name="count">The number of elements to copy. If 0, copies all elements.</param>
     public void CopyTo(T[] destination, int count = 0)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
+        EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(destination);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
 
         int elementsToCopy = count == 0 ? _length : count;
         if (elementsToCopy > _length)
@@ -159,9 +198,12 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
         if (elementsToCopy > destination.Length)
             throw new ArgumentException("Destination array does not have enough space.");
 
+        if (elementsToCopy == 0) return;
+
         fixed (T* destPtr = destination)
         {
-            Buffer.MemoryCopy(_ptr, destPtr, destination.Length * sizeof(T), elementsToCopy * sizeof(T));
+            new ReadOnlySpan<T>(_ptr, elementsToCopy)
+                .CopyTo(new Span<T>(destPtr, elementsToCopy));
         }
     }
 
@@ -172,8 +214,9 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     /// <param name="count">The number of elements to copy. If 0, copies all elements.</param>
     public void CopyFrom(T[] source, int count = 0)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
+        EnsureNotDisposed();
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
 
         int elementsToCopy = count == 0 ? source.Length : count;
         if (elementsToCopy > source.Length)
@@ -181,9 +224,12 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
         if (elementsToCopy > _length)
             throw new ArgumentException("Pointer does not have enough space.");
 
+        if (elementsToCopy == 0) return;
+
         fixed (T* srcPtr = source)
         {
-            Buffer.MemoryCopy(srcPtr, _ptr, _length * sizeof(T), elementsToCopy * sizeof(T));
+            new ReadOnlySpan<T>(srcPtr, elementsToCopy)
+                .CopyTo(new Span<T>(_ptr, elementsToCopy));
         }
     }
 
@@ -193,7 +239,7 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     /// <param name="value">The value to fill with.</param>
     public void Fill(T value)
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
+        EnsureNotDisposed();
 
         for (int i = 0; i < _length; i++)
         {
@@ -207,7 +253,7 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     /// <returns>An array containing all elements in the pointer.</returns>
     public T[] ToArray()
     {
-        ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
+        EnsureNotDisposed();
 
         T[] array = new T[_length];
         CopyTo(array);
@@ -249,7 +295,7 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     }
 
     /// <summary>
-    /// Disposes of the pointer, setting it to null and length to zero.
+    /// Disposes of the pointer and releases any array pin held by it.
     /// </summary>
     public void Dispose()
     {
@@ -265,15 +311,22 @@ public unsafe class Pointer<T> : IDisposable where T : unmanaged
     {
         if (!_isDisposed)
         {
-            // No managed resources to dispose
-            if (disposing) { }
+            if (_pinnedArray.IsAllocated)
+                _pinnedArray.Free();
 
-            // Dispose of unmanaged resources, by clearing memory of each element
-            for (int i = 0; i < _length; i++)
-                _ptr[i] = default;
-
-            _length = 0;
             _isDisposed = true;
         }
+    }
+
+    /// <summary>
+    /// Finalizer to ensure disposal.
+    /// </summary>
+    ~Pointer() => Dispose(false);
+
+    internal void EnsureNotDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_isDisposed, nameof(Pointer<>));
+        _parent?.EnsureNotDisposed();
+        _memoryBlockOwner?.EnsureNotDisposed();
     }
 }
